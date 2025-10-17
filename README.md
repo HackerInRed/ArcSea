@@ -40,8 +40,8 @@ A browser-based Hill Climb Racing style game featuring fuel management, collecti
 
 ## Controls
 
-- **Arrow Up / W**: Accelerate (consumes fuel)
-- **Arrow Down / S**: Brake
+- **Arrow Up / Arrow Right / W / D**: Accelerate (consumes fuel)
+- **Arrow Down / Arrow Left / S / A**: Brake
 - **Touch**: Tap top half to accelerate, bottom half to brake (mobile)
 
 ## Game Mechanics
