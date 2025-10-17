@@ -1,0 +1,232 @@
+:root {
+    --bg-color: #1b1e2b;
+    --hud-bg: rgba(0, 0, 0, 0.5);
+    --fuel-green: #7fffd4;
+    --fuel-orange: #ff9f43;
+    --fuel-red: #ff6b6b;
+    --primary: #ff375f;
+    --primary-light: rgba(255, 55, 95, 0.7);
+    --text-color: #ffffff;
+    --secondary-text: rgba(255, 255, 255, 0.8);
+    --shadow: rgba(0, 0, 0, 0.3);
+}
+
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+    user-select: none;
+}
+
+body {
+    font-family: "Rubik", "Segoe UI", sans-serif;
+    background: linear-gradient(180deg, #282a3a 0%, #1b1e2b 100%);
+    height: 100vh;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    overflow: hidden;
+    color: var(--text-color);
+}
+
+.hidden {
+    display: none;
+}
+
+#gameContainer {
+    width: 100vw;
+    height: 100vh;
+    position: relative;
+    background: radial-gradient(circle at top, rgba(255, 255, 255, 0.05), transparent 40%),
+                linear-gradient(180deg, rgba(0, 0, 0, 0.3) 0%, transparent 40%);
+    overflow: hidden;
+}
+
+canvas#gameCanvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+    background: linear-gradient(180deg, #87ceeb 0%, #74b9ff 20%, #4e73c2 50%, #303952 100%);
+}
+
+#hud {
+    position: absolute;
+    top: 24px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    gap: 24px;
+    background: var(--hud-bg);
+    padding: 12px 28px;
+    border-radius: 24px;
+    backdrop-filter: blur(12px);
+    box-shadow: 0 20px 40px rgba(0, 0, 0, 0.3);
+    align-items: center;
+    min-width: 320px;
+    justify-content: center;
+    transition: transform 0.3s ease, opacity 0.3s ease;
+}
+
+.hud-item {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    align-items: center;
+}
+
+.hud-label {
+    font-size: 0.65rem;
+    letter-spacing: 0.08em;
+    color: var(--secondary-text);
+}
+
+.hud-value {
+    font-size: 1.2rem;
+    font-weight: bold;
+    text-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+}
+
+.fuel-container {
+    display: grid;
+    grid-template-columns: auto;
+    justify-items: center;
+    min-width: 150px;
+}
+
+.fuel-bar-container {
+    width: 150px;
+    height: 16px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.1);
+    overflow: hidden;
+    position: relative;
+}
+
+.fuel-bar {
+    height: 100%;
+    width: 100%;
+    border-radius: 10px;
+    background: linear-gradient(90deg, var(--fuel-green) 0%, #72efdd 60%, #48cae4 100%);
+    transition: width 0.2s ease-out, background-color 0.3s ease;
+}
+
+.fuel-text {
+    font-size: 0.85rem;
+    font-weight: 600;
+}
+
+.menu {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: radial-gradient(circle at top, rgba(255, 255, 255, 0.05), transparent 60%),
+                linear-gradient(180deg, rgba(0, 0, 0, 0.55) 0%, rgba(0, 0, 0, 0.9) 100%);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.4s ease;
+    z-index: 10;
+}
+
+.menu.active {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.menu-content {
+    background: rgba(20, 22, 31, 0.9);
+    padding: 50px 60px;
+    border-radius: 32px;
+    text-align: center;
+    box-shadow: 0 30px 60px rgba(0, 0, 0, 0.35);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 24px;
+    max-width: 360px;
+}
+
+.menu-content h1 {
+    font-size: 2.4rem;
+    text-transform: uppercase;
+    letter-spacing: 0.12em;
+    text-shadow: 0 10px 20px rgba(0, 0, 0, 0.4);
+}
+
+.menu-button {
+    background: linear-gradient(135deg, var(--primary) 0%, var(--primary-light) 100%);
+    border: none;
+    color: #fff;
+    padding: 14px 34px;
+    font-size: 1.1rem;
+    font-weight: bold;
+    border-radius: 30px;
+    cursor: pointer;
+    box-shadow: 0 15px 30px rgba(255, 55, 95, 0.35);
+    transition: transform 0.2s ease, box-shadow 0.2s ease, filter 0.2s ease;
+    letter-spacing: 0.04em;
+}
+
+.menu-button:hover {
+    transform: translateY(-3px);
+    box-shadow: 0 20px 40px rgba(255, 55, 95, 0.45);
+    filter: brightness(1.05);
+}
+
+.menu-button.secondary {
+    background: linear-gradient(135deg, #6366f1 0%, rgba(99, 102, 241, 0.6) 100%);
+    box-shadow: 0 15px 30px rgba(99, 102, 241, 0.35);
+}
+
+.instructions p {
+    color: var(--secondary-text);
+    font-size: 0.9rem;
+    line-height: 1.6;
+}
+
+.game-over-stats {
+    color: var(--secondary-text);
+    font-size: 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.game-over-stats span {
+    color: var(--text-color);
+    font-weight: 600;
+}
+
+@media (max-width: 768px) {
+    #hud {
+        flex-wrap: wrap;
+        gap: 16px;
+        padding: 12px 18px;
+    }
+
+    .hud-item {
+        min-width: 120px;
+    }
+
+    .menu-content {
+        padding: 40px 36px;
+        width: 90%;
+    }
+}
+
+@media (max-width: 480px) {
+    #hud {
+        flex-direction: column;
+        top: 16px;
+        gap: 12px;
+        align-items: stretch;
+        width: calc(100% - 32px);
+        left: 16px;
+        transform: none;
+    }
+
+    .fuel-bar-container {
+        width: 100%;
+    }
+}
