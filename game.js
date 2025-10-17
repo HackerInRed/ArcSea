@@ -49,37 +49,160 @@ function clamp(value, min, max) {
     return Math.min(Math.max(value, min), max);
 }
 
+function smoothStep(t) {
+    return t * t * (3 - 2 * t);
+}
+
+function lerp(a, b, t) {
+    return a + (b - a) * t;
+}
+
+class ProceduralNoise {
+    constructor(seed = 1337) {
+        this.seed = (Math.floor(seed) || 1337) >>> 0;
+    }
+
+    hash(x) {
+        let h = (x ^ this.seed) >>> 0;
+        h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+        h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+        h ^= h >>> 16;
+        return (h >>> 0) / 4294967295;
+    }
+
+    noise(x) {
+        const xi = Math.floor(x);
+        const xf = x - xi;
+        const v1 = this.hash(xi);
+        const v2 = this.hash(xi + 1);
+        return lerp(v1, v2, smoothStep(xf));
+    }
+
+    octaveNoise(x, octaves, persistence, scale) {
+        let total = 0;
+        let amplitude = 1;
+        let frequency = scale;
+        let maxValue = 0;
+
+        for (let i = 0; i < octaves; i++) {
+            total += this.noise(x * frequency) * amplitude;
+            maxValue += amplitude;
+            amplitude *= persistence;
+            frequency *= 2;
+        }
+
+        if (maxValue === 0) {
+            return 0;
+        }
+
+        return total / maxValue;
+    }
+}
+
 class Terrain {
     constructor() {
         this.points = [];
         this.offset = 0;
-        this.segmentWidth = 60;
+        this.segmentWidth = 40;
+        this.lastGeneratedX = 0;
+
+        const baseSeed = Math.floor(Math.random() * 100000) + 1;
+        this.primaryNoise = new ProceduralNoise(baseSeed);
+        this.secondaryNoise = new ProceduralNoise(baseSeed * 3 + 17);
+        this.detailNoise = new ProceduralNoise(baseSeed * 7 + 41);
+        this.slopeNoise = new ProceduralNoise(baseSeed * 5 + 29);
+
         this.generate();
     }
 
-    generate() {
-        const requiredWidth = canvasWidth * 3;
-        const numPoints = Math.ceil(requiredWidth / this.segmentWidth) + 2;
+    getDifficultyParams(worldX) {
+        const distance = Math.max(worldX, 0);
+        const normalized = clamp(distance / 20000, 0, 1);
+        const eased = 1 - Math.pow(1 - normalized, 2);
 
+        const amplitude = lerp(canvasHeight * 0.14, canvasHeight * 0.34, eased);
+        const frequency = lerp(0.0014, 0.0036, eased);
+        const roughness = lerp(0.46, 0.85, eased);
+        const highFrequencyWeight = lerp(0.14, 0.42, eased);
+        const slopeStrength = lerp(0.16, 0.52, eased);
+        const baseHeightFactor = lerp(0.6, 0.53, eased);
+        const valleyDepthFactor = lerp(0.22, 0.34, eased);
+        const crestHeightFactor = lerp(0.28, 0.4, eased);
+
+        return {
+            amplitude,
+            frequency,
+            roughness,
+            highFrequencyWeight,
+            slopeStrength,
+            baseHeightFactor,
+            valleyDepthFactor,
+            crestHeightFactor,
+            normalized: eased
+        };
+    }
+
+    generateTerrainPoint(worldX) {
+        const params = this.getDifficultyParams(worldX);
+        const baseHeight = canvasHeight * params.baseHeightFactor;
+
+        const largeScale = this.primaryNoise.octaveNoise(worldX * 0.8, 3, 0.58, params.frequency);
+        const midScale = this.secondaryNoise.octaveNoise(worldX + 6300, 3, params.roughness, params.frequency * 2.3);
+        const fineScale = this.detailNoise.octaveNoise(worldX * 1.4 + 14200, 2, params.roughness * 0.75, params.frequency * 4.7);
+
+        let heightOffset = (largeScale * 2 - 1) * params.amplitude * 0.92;
+        heightOffset += (midScale * 2 - 1) * params.amplitude * 0.38 * (0.65 + params.roughness * 0.5);
+        heightOffset += (fineScale * 2 - 1) * params.amplitude * params.highFrequencyWeight;
+
+        const slopeTrend = (this.slopeNoise.noise(worldX * params.frequency * 0.22) * 2 - 1) * params.amplitude * params.slopeStrength;
+        heightOffset += slopeTrend;
+
+        let y = baseHeight + heightOffset;
+
+        const minFactor = clamp(params.baseHeightFactor - params.valleyDepthFactor, 0.18, 0.7);
+        const maxFactor = clamp(params.baseHeightFactor + params.crestHeightFactor, 0.72, 0.95);
+        const minY = canvasHeight * minFactor;
+        const maxY = canvasHeight * maxFactor;
+
+        return clamp(y, minY, maxY);
+    }
+
+    generate() {
         this.points = [];
-        let y = canvasHeight * 0.6;
+        this.offset = 0;
+        this.lastGeneratedX = 0;
+
+        const requiredWidth = canvasWidth * 3.5;
+        const numPoints = Math.ceil(requiredWidth / this.segmentWidth) + 4;
 
         for (let i = 0; i < numPoints; i++) {
-            const x = i * this.segmentWidth;
-
-            if (i > 0) {
-                const variation = (Math.random() - 0.5) * 100;
-                y = clamp(y + variation, canvasHeight * 0.3, canvasHeight * 0.8);
-            }
-
-            this.points.push({ x, y });
+            const worldX = i * this.segmentWidth;
+            const y = this.generateTerrainPoint(worldX);
+            this.points.push({ x: worldX, y });
+            this.lastGeneratedX = worldX;
         }
     }
 
-    getYAtX(x) {
-        const adjustedX = x + this.offset;
+    extendTo(targetX) {
+        const safeTarget = Math.max(targetX, this.lastGeneratedX);
+        while (this.lastGeneratedX < safeTarget) {
+            const nextX = this.lastGeneratedX + this.segmentWidth;
+            const y = this.generateTerrainPoint(nextX);
+            this.points.push({ x: nextX, y });
+            this.lastGeneratedX = nextX;
+        }
+    }
 
-        if (adjustedX <= this.points[0].x) {
+    pruneBefore(x) {
+        while (this.points.length > 3 && this.points[1].x < x) {
+            this.points.shift();
+        }
+    }
+
+    getYAtX(worldX) {
+        this.extendTo(worldX + canvasWidth * 0.5);
+
+        if (worldX <= this.points[0].x) {
             return this.points[0].y;
         }
 
@@ -87,36 +210,36 @@ class Terrain {
             const p1 = this.points[i];
             const p2 = this.points[i + 1];
 
-            if (adjustedX >= p1.x && adjustedX <= p2.x) {
-                const t = (adjustedX - p1.x) / (p2.x - p1.x);
-                return p1.y + (p2.y - p1.y) * t;
+            if (worldX >= p1.x && worldX <= p2.x) {
+                const t = (worldX - p1.x) / (p2.x - p1.x);
+                const smoothT = smoothStep(clamp(t, 0, 1));
+                return p1.y + (p2.y - p1.y) * smoothT;
             }
         }
 
         return this.points[this.points.length - 1].y;
     }
 
-    update(distance) {
-        this.offset = distance;
+    update(cameraOffset) {
+        this.offset = cameraOffset;
+        const aheadX = cameraOffset + canvasWidth * 2.5;
+        this.extendTo(aheadX);
 
-        while (this.offset > this.segmentWidth) {
-            this.offset -= this.segmentWidth;
-            this.points.shift();
-
-            const lastPoint = this.points[this.points.length - 1];
-            const variation = (Math.random() - 0.5) * 100;
-            const newY = clamp(lastPoint.y + variation, canvasHeight * 0.3, canvasHeight * 0.8);
-
-            this.points.push({
-                x: lastPoint.x + this.segmentWidth,
-                y: newY
-            });
-        }
+        const pruneThreshold = cameraOffset - canvasWidth * 1.5;
+        this.pruneBefore(pruneThreshold);
     }
 
     draw() {
-        ctx.fillStyle = '#6ab04c';
-        ctx.strokeStyle = '#4a7c2a';
+        const difficultyRatio = clamp(this.offset / 8000, 0, 1);
+
+        const baseGrass = { r: 106, g: 176, b: 76 };
+        const advancedGrass = { r: 84, g: 140, b: 58 };
+        const r = Math.round(lerp(baseGrass.r, advancedGrass.r, difficultyRatio));
+        const g = Math.round(lerp(baseGrass.g, advancedGrass.g, difficultyRatio));
+        const b = Math.round(lerp(baseGrass.b, advancedGrass.b, difficultyRatio));
+
+        ctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
+        ctx.strokeStyle = '#3f6e24';
         ctx.lineWidth = 3;
 
         ctx.beginPath();
@@ -131,13 +254,13 @@ class Terrain {
         ctx.fill();
         ctx.stroke();
 
-        ctx.fillStyle = '#8b6914';
-        for (let i = 0; i < this.points.length - 1; i++) {
-            const p = this.points[i];
-            const screenX = p.x - this.offset;
+        ctx.fillStyle = 'rgba(139, 105, 20, 0.85)';
+        for (let i = 0; i < this.points.length - 1; i += 2) {
+            const point = this.points[i];
+            const screenX = point.x - this.offset;
 
             if (screenX > -120 && screenX < canvasWidth + 120) {
-                ctx.fillRect(screenX - 2, p.y, 4, canvasHeight - p.y);
+                ctx.fillRect(screenX - 2, point.y, 4, canvasHeight - point.y);
             }
         }
     }
