@@ -5,10 +5,13 @@ A browser-based Hill Climb Racing style game featuring fuel management, collecti
 ## Features
 
 ### Core Gameplay
-- **Physics-based vehicle** with realistic terrain interaction
+- **Advanced physics-based vehicle** with separate chassis and wheel rigid bodies
+- **Suspension system** with springs connecting wheels to chassis
+- **Realistic collision detection** for wheels and chassis against terrain
+- **Flip detection** that triggers game over when vehicle rotates too far
 - **Procedural terrain generation** with endless hills
 - **Fuel consumption** tied to acceleration
-- **Game-over conditions**: fuel depletion or vehicle flip
+- **Game-over conditions**: fuel depletion, vehicle flip, or falling off screen
 
 ### Collectibles & Scoring
 - 🪙 **Coins**: Collectible items that increase score
@@ -65,6 +68,47 @@ A browser-based Hill Climb Racing style game featuring fuel management, collecti
 ## Technical Details
 
 Built with vanilla JavaScript using HTML5 Canvas for rendering. No external dependencies required.
+
+### Physics System
+
+The game implements a custom physics engine with the following features:
+
+#### Rigid Body Dynamics
+- **Chassis**: Main vehicle body with mass, position, velocity, rotation, and angular velocity
+- **Wheels**: Two independent wheel bodies (front and rear) with their own physics properties
+- **Moment of Inertia**: Proper rotational physics for realistic vehicle behavior
+
+#### Suspension System
+- **Spring Forces**: Suspension springs connect each wheel to the chassis
+- **Damping**: Velocity-based damping prevents excessive oscillation
+- **Configurable Parameters**: Adjustable stiffness and damping coefficients
+
+#### Collision Detection & Resolution
+- **Wheel-Terrain Collision**: 
+  - Detects ground contact for each wheel independently
+  - Computes terrain normal and tangent vectors for proper surface interaction
+  - Applies restitution (bounce) based on impact velocity
+- **Chassis-Terrain Collision**:
+  - Multiple sample points on chassis body for accurate collision
+  - Prevents chassis from penetrating terrain
+  - Applies impact forces to maintain realistic behavior
+
+#### Forces & Dynamics
+- **Gravity**: Applied to both chassis and wheels
+- **Engine Torque**: Accelerates wheels when player presses forward
+- **Brake Forces**: Decelerates wheels and vehicle
+- **Friction**: Ground friction and wheel friction for realistic traction
+- **Air Resistance**: Velocity-dependent drag forces
+
+#### Rotation & Flip Detection
+- **Angular Velocity Limits**: Prevents unrealistic spinning
+- **Flip Angle Threshold**: Monitors vehicle rotation (game over at ~126°)
+- **Normalized Angles**: Proper angle wrapping for accurate flip detection
+
+#### Integration & Sub-stepping
+- **Sub-step Integration**: 3 physics sub-steps per frame for stability
+- **Verlet-style Integration**: Position and velocity updated per sub-step
+- **Force Accumulation**: Forces are accumulated and applied each sub-step
 
 ## How to Run
 
