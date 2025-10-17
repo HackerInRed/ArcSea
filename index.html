@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hill Climb Racing</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <div id="startMenu" class="menu active">
+        <div class="menu-content">
+            <h1>Hill Climb Racing</h1>
+            <button id="startButton" class="menu-button">Start Game</button>
+            <div class="instructions">
+                <p>🎮 Controls:</p>
+                <p>↑ / W - Accelerate</p>
+                <p>↓ / S - Brake</p>
+            </div>
+        </div>
+    </div>
+
+    <div id="gameContainer" class="hidden">
+        <canvas id="gameCanvas"></canvas>
+        
+        <div id="hud">
+            <div class="hud-item fuel-container">
+                <span class="hud-label">⛽ FUEL</span>
+                <div class="fuel-bar-container">
+                    <div id="fuelBar" class="fuel-bar"></div>
+                </div>
+                <span id="fuelText" class="fuel-text">100%</span>
+            </div>
+            
+            <div class="hud-item">
+                <span class="hud-label">📏 DISTANCE</span>
+                <span id="distanceText" class="hud-value">0m</span>
+            </div>
+            
+            <div class="hud-item">
+                <span class="hud-label">🪙 COINS</span>
+                <span id="coinText" class="hud-value">0</span>
+            </div>
+            
+            <div class="hud-item">
+                <span class="hud-label">🏆 SCORE</span>
+                <span id="scoreText" class="hud-value">0</span>
+            </div>
+        </div>
+    </div>
+
+    <div id="gameOverMenu" class="menu">
+        <div class="menu-content">
+            <h1>Game Over!</h1>
+            <div class="game-over-stats">
+                <p>Distance: <span id="finalDistance">0</span>m</p>
+                <p>Coins: <span id="finalCoins">0</span></p>
+                <p>Final Score: <span id="finalScore">0</span></p>
+            </div>
+            <button id="restartButton" class="menu-button">Restart</button>
+            <button id="menuButton" class="menu-button secondary">Main Menu</button>
+        </div>
+    </div>
+
+    <script src="game.js"></script>
+</body>
+</html>
