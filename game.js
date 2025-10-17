@@ -33,12 +33,33 @@ window.addEventListener('resize', () => {
 
 resizeCanvas();
 
-const GRAVITY = 0.6;
+const GRAVITY = 0.8;
 const MAX_FUEL = 100;
 const FUEL_CONSUMPTION_RATE = 0.15;
 const REFUEL_AMOUNT = 40;
 const COIN_VALUE = 10;
 const DISTANCE_SCORE_MULTIPLIER = 1;
+
+const PHYSICS_CONFIG = {
+    gravity: GRAVITY,
+    chassisMass: 2.0,
+    wheelMass: 0.8,
+    suspensionStiffness: 0.8,
+    suspensionDamping: 0.4,
+    suspensionRestLength: 25,
+    engineTorque: 0.8,
+    brakeTorque: 0.6,
+    wheelFriction: 0.95,
+    airResistance: 0.995,
+    groundFriction: 0.85,
+    maxRotationSpeed: 0.15,
+    flipAngleThreshold: Math.PI * 0.7,
+    maxRotationRecoveryAngle: Math.PI * 0.5,
+    collisionRestitution: 0.3,
+    wheelRadius: 15,
+    chassisWidth: 80,
+    chassisHeight: 40
+};
 
 const keys = {
     up: false,
@@ -47,6 +68,441 @@ const keys = {
 
 function clamp(value, min, max) {
     return Math.min(Math.max(value, min), max);
+}
+
+function normalizeAngle(angle) {
+    while (angle > Math.PI) {
+        angle -= Math.PI * 2;
+    }
+
+    while (angle < -Math.PI) {
+        angle += Math.PI * 2;
+    }
+
+    return angle;
+}
+
+function normalizeVector(x, y) {
+    const length = Math.hypot(x, y);
+    if (length === 0) {
+        return { x: 0, y: 0 };
+    }
+
+    return { x: x / length, y: y / length };
+}
+
+function rotateOffset(point, angle) {
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+
+    return {
+        x: point.x * cos - point.y * sin,
+        y: point.x * sin + point.y * cos
+    };
+}
+
+class RigidBody {
+    constructor(x, y, mass, width = 0, height = 0) {
+        this.x = x;
+        this.y = y;
+        this.vx = 0;
+        this.vy = 0;
+        this.angle = 0;
+        this.angularVelocity = 0;
+        this.mass = mass;
+        this.invMass = mass > 0 ? 1 / mass : 0;
+        this.ax = 0;
+        this.ay = 0;
+        this.angularAcceleration = 0;
+        const inertia = mass > 0 ? (width * width + height * height) * mass / 12 : 0;
+        this.inertia = inertia;
+        this.invInertia = inertia > 0 ? 1 / inertia : 0;
+    }
+
+    resetForces() {
+        this.ax = 0;
+        this.ay = 0;
+        this.angularAcceleration = 0;
+    }
+
+    applyForce(fx, fy) {
+        if (this.invMass === 0) {
+            return;
+        }
+
+        this.ax += fx * this.invMass;
+        this.ay += fy * this.invMass;
+    }
+
+    applyForceAtPoint(fx, fy, rx, ry) {
+        this.applyForce(fx, fy);
+
+        if (this.invInertia === 0) {
+            return;
+        }
+
+        const torque = rx * fy - ry * fx;
+        this.angularAcceleration += torque * this.invInertia;
+    }
+
+    integrate(dt) {
+        this.vx += this.ax * dt;
+        this.vy += this.ay * dt;
+        this.x += this.vx * dt;
+        this.y += this.vy * dt;
+
+        this.angularVelocity += this.angularAcceleration * dt;
+        this.angle += this.angularVelocity * dt;
+        this.angle = normalizeAngle(this.angle);
+    }
+}
+
+class Wheel {
+    constructor(x, y, mass, radius) {
+        this.mass = mass;
+        this.invMass = mass > 0 ? 1 / mass : 0;
+        this.radius = radius;
+        this.x = x;
+        this.y = y;
+        this.vx = 0;
+        this.vy = 0;
+        this.ax = 0;
+        this.ay = 0;
+        this.rotation = 0;
+        this.angularVelocity = 0;
+        this.onGround = false;
+        this.contactNormal = { x: 0, y: -1 };
+        this.contactTangent = { x: 1, y: 0 };
+    }
+
+    resetForces() {
+        this.ax = 0;
+        this.ay = 0;
+    }
+
+    applyForce(fx, fy) {
+        if (this.invMass === 0) {
+            return;
+        }
+
+        this.ax += fx * this.invMass;
+        this.ay += fy * this.invMass;
+    }
+
+    integrate(dt) {
+        this.vx += this.ax * dt;
+        this.vy += this.ay * dt;
+        this.x += this.vx * dt;
+        this.y += this.vy * dt;
+        this.rotation += this.angularVelocity * dt;
+    }
+}
+
+class SuspensionSpring {
+    constructor(restLength, stiffness, damping) {
+        this.restLength = restLength;
+        this.stiffness = stiffness;
+        this.damping = damping;
+    }
+
+    computeForce(currentLength, currentVelocity) {
+        const displacement = currentLength - this.restLength;
+        const springForce = -displacement * this.stiffness;
+        const dampingForce = -currentVelocity * this.damping;
+        return springForce + dampingForce;
+    }
+}
+
+class VehiclePhysics {
+    constructor(x, y, config) {
+        this.config = config;
+        this.chassis = new RigidBody(
+            x,
+            y,
+            config.chassisMass,
+            config.chassisWidth,
+            config.chassisHeight
+        );
+        this.rearAnchor = { x: -config.chassisWidth * 0.35, y: config.chassisHeight * 0.45 };
+        this.frontAnchor = { x: config.chassisWidth * 0.35, y: config.chassisHeight * 0.45 };
+
+        this.rearWheel = new Wheel(
+            x + this.rearAnchor.x,
+            y + config.suspensionRestLength,
+            config.wheelMass,
+            config.wheelRadius
+        );
+        this.frontWheel = new Wheel(
+            x + this.frontAnchor.x,
+            y + config.suspensionRestLength,
+            config.wheelMass,
+            config.wheelRadius
+        );
+
+        this.rearSuspension = new SuspensionSpring(
+            config.suspensionRestLength,
+            config.suspensionStiffness,
+            config.suspensionDamping
+        );
+        this.frontSuspension = new SuspensionSpring(
+            config.suspensionRestLength,
+            config.suspensionStiffness,
+            config.suspensionDamping
+        );
+
+        this.wheelAssemblies = [
+            { wheel: this.rearWheel, suspension: this.rearSuspension, anchor: this.rearAnchor },
+            { wheel: this.frontWheel, suspension: this.frontSuspension, anchor: this.frontAnchor }
+        ];
+    }
+
+    getAnchorOffset(local) {
+        return rotateOffset(local, this.chassis.angle);
+    }
+
+    getAnchorWorld(local) {
+        const offset = this.getAnchorOffset(local);
+        return {
+            x: this.chassis.x + offset.x,
+            y: this.chassis.y + offset.y
+        };
+    }
+
+    getAnchorVelocity(local) {
+        const offset = this.getAnchorOffset(local);
+        return {
+            x: this.chassis.vx + (-this.chassis.angularVelocity * offset.y),
+            y: this.chassis.vy + (this.chassis.angularVelocity * offset.x)
+        };
+    }
+
+    startSubStep() {
+        this.chassis.resetForces();
+
+        for (const assembly of this.wheelAssemblies) {
+            assembly.wheel.resetForces();
+            assembly.wheel.onGround = false;
+        }
+    }
+
+    applyGravity() {
+        this.chassis.applyForce(0, this.config.gravity * this.chassis.mass);
+
+        for (const assembly of this.wheelAssemblies) {
+            assembly.wheel.applyForce(0, this.config.gravity * assembly.wheel.mass);
+        }
+    }
+
+    applySuspensionForces() {
+        for (const assembly of this.wheelAssemblies) {
+            const { wheel, suspension, anchor } = assembly;
+            const anchorWorld = this.getAnchorWorld(anchor);
+            const anchorVelocity = this.getAnchorVelocity(anchor);
+
+            const dx = wheel.x - anchorWorld.x;
+            const dy = wheel.y - anchorWorld.y;
+            const distance = Math.hypot(dx, dy) || 0.0001;
+            const nx = dx / distance;
+            const ny = dy / distance;
+
+            const relVx = wheel.vx - anchorVelocity.x;
+            const relVy = wheel.vy - anchorVelocity.y;
+            const relativeSpeed = relVx * nx + relVy * ny;
+
+            const forceMagnitude = suspension.computeForce(distance, relativeSpeed);
+            const fx = nx * forceMagnitude;
+            const fy = ny * forceMagnitude;
+
+            wheel.applyForce(fx, fy);
+
+            const anchorOffset = this.getAnchorOffset(anchor);
+            this.chassis.applyForceAtPoint(-fx, -fy, anchorOffset.x, anchorOffset.y);
+        }
+    }
+
+    applyDriveForces(controls) {
+        const torqueInput = controls && typeof controls.torque === 'number' ? controls.torque : 0;
+        const brakeActive = Boolean(controls && controls.brake);
+
+        for (const assembly of this.wheelAssemblies) {
+            const { wheel, anchor } = assembly;
+            if (!wheel.onGround) {
+                continue;
+            }
+
+            const tangent = wheel.contactTangent;
+            const anchorOffset = this.getAnchorOffset(anchor);
+
+            if (torqueInput !== 0) {
+                const driveForce = torqueInput * this.config.engineTorque;
+                const fx = tangent.x * driveForce;
+                const fy = tangent.y * driveForce;
+
+                wheel.applyForce(fx, fy);
+                this.chassis.applyForceAtPoint(-fx, -fy, anchorOffset.x, anchorOffset.y);
+            }
+
+            const tangentialSpeed = wheel.vx * tangent.x + wheel.vy * tangent.y;
+
+            if (brakeActive) {
+                const brakeForce = clamp(
+                    -tangentialSpeed * this.config.brakeTorque,
+                    -this.config.brakeTorque,
+                    this.config.brakeTorque
+                );
+                const fx = tangent.x * brakeForce;
+                const fy = tangent.y * brakeForce;
+
+                wheel.applyForce(fx, fy);
+                this.chassis.applyForceAtPoint(-fx, -fy, anchorOffset.x, anchorOffset.y);
+                wheel.angularVelocity *= 0.6;
+            } else if (torqueInput === 0) {
+                const targetTangential = tangentialSpeed * this.config.groundFriction;
+                const delta = targetTangential - tangentialSpeed;
+                wheel.vx += delta * tangent.x;
+                wheel.vy += delta * tangent.y;
+            }
+        }
+    }
+
+    integrate(dt) {
+        this.chassis.integrate(dt);
+
+        for (const assembly of this.wheelAssemblies) {
+            const wheel = assembly.wheel;
+            wheel.integrate(dt);
+            wheel.angularVelocity *= 0.995;
+        }
+
+        this.chassis.angularVelocity = clamp(this.chassis.angularVelocity, -this.config.maxRotationSpeed, this.config.maxRotationSpeed);
+    }
+
+    applyDamping() {
+        this.chassis.vx *= this.config.airResistance;
+        this.chassis.vy *= this.config.airResistance;
+        this.chassis.angularVelocity *= 0.99;
+
+        for (const assembly of this.wheelAssemblies) {
+            assembly.wheel.vx *= 0.998;
+            assembly.wheel.vy *= 0.998;
+        }
+    }
+
+    computeTerrainContact(terrain, x) {
+        const sampleOffset = 3;
+        const yPrev = terrain.getYAtX(x - sampleOffset);
+        const yNext = terrain.getYAtX(x + sampleOffset);
+        const tangent = normalizeVector(2 * sampleOffset, yNext - yPrev);
+        const normal = normalizeVector(tangent.y, -tangent.x);
+        return { tangent, normal };
+    }
+
+    resolveWheelTerrain(wheel, terrain) {
+        const groundY = terrain.getYAtX(wheel.x) - wheel.radius;
+
+        if (wheel.y >= groundY) {
+            wheel.y = groundY;
+            const contact = this.computeTerrainContact(terrain, wheel.x);
+            wheel.contactNormal = contact.normal;
+            wheel.contactTangent = contact.tangent;
+            wheel.onGround = true;
+
+            const normalSpeed = wheel.vx * contact.normal.x + wheel.vy * contact.normal.y;
+            if (normalSpeed < 0) {
+                wheel.vx -= normalSpeed * contact.normal.x * (1 + this.config.collisionRestitution);
+                wheel.vy -= normalSpeed * contact.normal.y * (1 + this.config.collisionRestitution);
+            }
+
+            const tangentialSpeed = wheel.vx * contact.tangent.x + wheel.vy * contact.tangent.y;
+            const targetTangentialSpeed = tangentialSpeed * this.config.wheelFriction;
+            const tangentialDelta = targetTangentialSpeed - tangentialSpeed;
+            wheel.vx += tangentialDelta * contact.tangent.x;
+            wheel.vy += tangentialDelta * contact.tangent.y;
+
+            const desiredAngularVelocity = tangentialSpeed / wheel.radius;
+            wheel.angularVelocity += (desiredAngularVelocity - wheel.angularVelocity) * 0.5;
+        } else {
+            wheel.onGround = false;
+            wheel.contactNormal = { x: 0, y: -1 };
+            wheel.contactTangent = { x: 1, y: 0 };
+        }
+    }
+
+    resolveChassisTerrain(terrain) {
+        const clearance = 6;
+        const samplePoints = [
+            { x: 0, y: this.config.chassisHeight * 0.5 },
+            { x: -this.config.chassisWidth * 0.35, y: this.config.chassisHeight * 0.45 },
+            { x: this.config.chassisWidth * 0.35, y: this.config.chassisHeight * 0.45 }
+        ];
+
+        for (const localPoint of samplePoints) {
+            const worldPoint = this.getAnchorWorld(localPoint);
+            const groundY = terrain.getYAtX(worldPoint.x) - clearance;
+
+            if (worldPoint.y > groundY) {
+                const penetration = worldPoint.y - groundY;
+                this.chassis.y -= penetration;
+
+                if (this.chassis.vy > 0) {
+                    this.chassis.vy *= -this.config.collisionRestitution;
+                }
+
+                this.chassis.angularVelocity *= 0.85;
+            }
+        }
+    }
+
+    resolveCollisions(terrain) {
+        for (const assembly of this.wheelAssemblies) {
+            this.resolveWheelTerrain(assembly.wheel, terrain);
+        }
+
+        this.resolveChassisTerrain(terrain);
+    }
+
+    step(terrain, controls) {
+        const subSteps = 3;
+        const dt = 1 / subSteps;
+
+        for (let i = 0; i < subSteps; i++) {
+            this.startSubStep();
+            this.applyGravity();
+            this.applySuspensionForces();
+            this.applyDriveForces(controls);
+            this.integrate(dt);
+            this.resolveCollisions(terrain);
+        }
+
+        this.applyDamping();
+    }
+
+    isFlipped() {
+        return Math.abs(normalizeAngle(this.chassis.angle)) > this.config.flipAngleThreshold;
+    }
+
+    getChassisInfo() {
+        return {
+            x: this.chassis.x,
+            y: this.chassis.y,
+            vx: this.chassis.vx,
+            vy: this.chassis.vy,
+            angle: this.chassis.angle
+        };
+    }
+
+    getWheelStates() {
+        return {
+            rear: {
+                position: { x: this.rearWheel.x, y: this.rearWheel.y },
+                rotation: this.rearWheel.rotation
+            },
+            front: {
+                position: { x: this.frontWheel.x, y: this.frontWheel.y },
+                rotation: this.frontWheel.rotation
+            }
+        };
+    }
 }
 
 class Terrain {
@@ -145,69 +601,79 @@ class Terrain {
 
 class Vehicle {
     constructor(x, y) {
-        this.x = x;
-        this.y = y;
-        this.vx = 0;
-        this.vy = 0;
-        this.rotation = 0;
-        this.width = 80;
-        this.height = 40;
-        this.wheelRadius = 15;
-        this.rearWheelRotation = 0;
-        this.frontWheelRotation = 0;
+        this.physics = new VehiclePhysics(x, y, PHYSICS_CONFIG);
+        this.width = PHYSICS_CONFIG.chassisWidth;
+        this.height = PHYSICS_CONFIG.chassisHeight;
+        this.wheelRadius = PHYSICS_CONFIG.wheelRadius;
+
+        const chassisInfo = this.physics.getChassisInfo();
+        this.x = chassisInfo.x;
+        this.y = chassisInfo.y;
+        this.vx = chassisInfo.vx;
+        this.vy = chassisInfo.vy;
+        this.rotation = chassisInfo.angle;
+
+        const wheelStates = this.physics.getWheelStates();
+        this.rearWheelState = wheelStates.rear;
+        this.frontWheelState = wheelStates.front;
+    }
+
+    computeControls() {
+        const hasFuel = game.fuel > 0;
+        const accelerating = keys.up && hasFuel;
+        const reversing = keys.down && !accelerating && hasFuel;
+        const braking = keys.down && accelerating;
+
+        let torque = 0;
+        let consumeFuel = false;
+
+        if (accelerating) {
+            torque += 1;
+            consumeFuel = true;
+        }
+
+        if (reversing) {
+            torque -= 0.65;
+            consumeFuel = true;
+        }
+
+        return {
+            torque: clamp(torque, -1, 1),
+            brake: braking,
+            consumeFuel
+        };
     }
 
     update(terrain) {
-        if (keys.up && game.fuel > 0) {
-            this.vx += 0.3;
+        const controlIntent = this.computeControls();
+        let torque = controlIntent.torque;
+        const brake = controlIntent.brake;
+
+        if (controlIntent.consumeFuel && game.fuel > 0) {
             game.consumeFuel();
         }
 
-        if (keys.down) {
-            this.vx -= 0.2;
+        if (game.fuel <= 0) {
+            torque = 0;
         }
 
-        this.vx *= 0.98;
-        this.vx = clamp(this.vx, -8, 12);
+        this.physics.step(terrain, {
+            torque,
+            brake
+        });
 
-        this.vy += GRAVITY;
+        const chassisInfo = this.physics.getChassisInfo();
+        this.x = chassisInfo.x;
+        this.y = chassisInfo.y;
+        this.vx = chassisInfo.vx;
+        this.vy = chassisInfo.vy;
+        this.rotation = chassisInfo.angle;
 
-        this.x += this.vx;
-        this.y += this.vy;
+        const wheelStates = this.physics.getWheelStates();
+        this.rearWheelState = wheelStates.rear;
+        this.frontWheelState = wheelStates.front;
 
-        const rearWheelX = this.x - this.width / 2 + 15;
-        const frontWheelX = this.x + this.width / 2 - 15;
-
-        const rearGroundY = terrain.getYAtX(rearWheelX) - this.wheelRadius;
-        const frontGroundY = terrain.getYAtX(frontWheelX) - this.wheelRadius;
-
-        const rearTouching = this.y >= rearGroundY;
-        const frontTouching = this.y >= frontGroundY;
-
-        if (rearTouching || frontTouching) {
-            if (rearTouching) {
-                this.y = rearGroundY;
-                this.vy = Math.max(0, this.vy * 0.25);
-            }
-
-            if (frontTouching) {
-                this.y = frontGroundY;
-                this.vy = Math.max(0, this.vy * 0.25);
-            }
-
-            const targetRotation = Math.atan2(frontGroundY - rearGroundY, this.width - 30);
-            this.rotation += (targetRotation - this.rotation) * 0.15;
-        } else {
-            this.rotation += this.vx * 0.008;
-        }
-
-        if (this.vx !== 0) {
-            const wheelDelta = this.vx * 0.15;
-            this.rearWheelRotation += wheelDelta;
-            this.frontWheelRotation += wheelDelta;
-        }
-
-        if (this.y > canvasHeight + 120 || this.rotation > Math.PI / 2 || this.rotation < -Math.PI / 2) {
+        if (this.physics.isFlipped() || this.y > canvasHeight + 120) {
             game.gameOver();
         }
     }
@@ -236,10 +702,38 @@ class Vehicle {
         ctx.fillRect(-20, -20, 30, 15);
         ctx.strokeRect(-20, -20, 30, 15);
 
+        const rearAnchorWorld = this.physics.getAnchorWorld(this.physics.rearAnchor);
+        const frontAnchorWorld = this.physics.getAnchorWorld(this.physics.frontAnchor);
+
         ctx.restore();
 
-        this.drawWheel(screenX - this.width / 2 + 15, this.y, this.rearWheelRotation);
-        this.drawWheel(screenX + this.width / 2 - 15, this.y, this.frontWheelRotation);
+        ctx.save();
+        ctx.strokeStyle = '#555';
+        ctx.lineWidth = 3;
+
+        ctx.beginPath();
+        ctx.moveTo(rearAnchorWorld.x - cameraOffset, rearAnchorWorld.y);
+        ctx.lineTo(this.rearWheelState.position.x - cameraOffset, this.rearWheelState.position.y);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(frontAnchorWorld.x - cameraOffset, frontAnchorWorld.y);
+        ctx.lineTo(this.frontWheelState.position.x - cameraOffset, this.frontWheelState.position.y);
+        ctx.stroke();
+
+        ctx.restore();
+
+        this.drawWheel(
+            this.rearWheelState.position.x - cameraOffset,
+            this.rearWheelState.position.y,
+            this.rearWheelState.rotation
+        );
+
+        this.drawWheel(
+            this.frontWheelState.position.x - cameraOffset,
+            this.frontWheelState.position.y,
+            this.frontWheelState.rotation
+        );
     }
 
     drawWheel(x, y, rotation) {
